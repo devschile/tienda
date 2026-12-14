@@ -54,6 +54,13 @@ VITE_SOY_URL=https://soy.devschile.cl
 SOY_MEMBERS_API_URL=https://soy.devschile.cl
 SOY_CLIENT_SECRET=
 MEMBER_DISCOUNT_PERCENT=10
+# Membresía Gold vendida en la tienda → aviso a Soy para que la otorgue.
+# SOY_ORDERS_TOKEN debe ser el MISMO que NUXT_TIENDA_ORDERS_TOKEN en soy (un valor
+# distinto del token de solo lectura de members/status). Sin él, el aviso no se envía.
+# SOY_GOLD_PRODUCT_IDS: ids `prod_...` de los productos que entregan gold, separados
+# por coma. Vacío = ningún aviso.
+SOY_ORDERS_TOKEN=
+SOY_GOLD_PRODUCT_IDS=
 
 # Email (cambiar solo EMAIL_PROVIDER para alternar)
 EMAIL_PROVIDER=resend                      # resend | mailgun
