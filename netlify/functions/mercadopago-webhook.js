@@ -167,6 +167,14 @@ exports.handler = async (event) => {
           `mercadopago-webhook:   producto ${item.id}: stock=${item.stock}, available=${item.available}`,
         );
       }
+      // Si la orden vendió la membresía Gold, se le avisa a Soy para que la otorgue.
+      // Best-effort: el fallo se registra y no afecta la respuesta a MercadoPago.
+      const { notifySoyOrder } = require('./lib/soy-orders');
+      const orderItems = await sql`SELECT product_id FROM order_items WHERE order_id = ${orderId}`;
+      const soyResult = await notifySoyOrder({ id: orderId, mp_payment_id: String(paymentId), items: orderItems });
+      if (soyResult.skipped === false && soyResult.status !== 200) {
+        console.error(`mercadopago-webhook: Soy no confirmó el gold de la orden ${orderId}: HTTP ${soyResult.status}`);
+      }
     }
 
     // ── Email de confirmación al comprador y admin ──────────────────────────

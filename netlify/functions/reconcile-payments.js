@@ -71,6 +71,15 @@ exports.handler = async (event) => {
         console.log(
           `reconcile-payments: orden ${order.id} ${order.status} → ${newStatus} (pago ${mpPayment.id})`,
         );
+        // Si la orden vendió la membresía Gold, se le avisa a Soy para que la otorgue.
+        if (newStatus === 'approved') {
+          const { notifySoyOrder } = require('./lib/soy-orders');
+          const items = await sql`SELECT product_id FROM order_items WHERE order_id = ${order.id}`;
+          const soyResult = await notifySoyOrder({ id: order.id, mp_payment_id: String(mpPayment.id), items });
+          if (soyResult.skipped === false && soyResult.status !== 200) {
+            console.error(`reconcile-payments: Soy no confirmó el gold de la orden ${order.id}: HTTP ${soyResult.status}`);
+          }
+        }
       }
     }
 
