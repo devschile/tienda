@@ -12,6 +12,7 @@ import {
   Store,
 } from 'lucide-react';
 import { useAdminOne, useAdminMutation } from '../../hooks/useAdminData';
+import { adminFetch } from '../../utils/adminFetch';
 import { useState, useEffect } from 'react';
 import posthog from '../../../lib/posthog';
 
@@ -41,6 +42,8 @@ interface Order {
   discount_type: string | null;
   discount_amount: number;
   notes: string | null;
+  tracking_number: string | null;
+  tracking_sent_at: string | null;
   created_at: string;
   updated_at: string;
   items: OrderItem[];
@@ -114,17 +117,51 @@ export function StatusBadge({ status }: { status: string }) {
 }
 
 export function OrderDetailPanel({ orderId, onClose, onSaved }: Props) {
-  const { data: order, loading } = useAdminOne<Order>('orders', orderId);
+  const { data: order, loading, refetch } = useAdminOne<Order>('orders', orderId);
   const { update, loading: saving } = useAdminMutation<Order>('orders');
   const [confirm, setConfirm] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
+  const [trackingInput, setTrackingInput] = useState('');
+  const [sendingTracking, setSendingTracking] = useState(false);
+  const [trackingMsg, setTrackingMsg] = useState<{ type: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
 
   // Sincronizar textarea cuando carga la orden
   useEffect(() => {
-    if (order) setNotes(order.notes ?? '');
+    if (order) {
+      setNotes(order.notes ?? '');
+      setTrackingInput(order.tracking_number ?? '');
+      setTrackingMsg(null);
+    }
   }, [order?.id]);
+
+  const sendTrackingEmail = async () => {
+    if (!order || !trackingInput.trim()) return;
+    setSendingTracking(true);
+    setTrackingMsg(null);
+    try {
+      await adminFetch(`orders/${order.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ tracking_number: trackingInput.trim() }),
+      });
+      posthog.capture('admin_order_tracking_sent', { order_id: order.id });
+      setTrackingMsg({
+        type: 'ok',
+        text: `Email de seguimiento enviado a ${order.customer_email}`,
+      });
+      refetch();
+    } catch (e) {
+      setTrackingMsg({
+        type: 'error',
+        text: e instanceof Error ? e.message : 'No se pudo enviar el email',
+      });
+    } finally {
+      setSendingTracking(false);
+    }
+  };
 
   const saveNotes = async () => {
     if (!orderId) return;
@@ -352,6 +389,60 @@ export function OrderDetailPanel({ orderId, onClose, onSaved }: Props) {
                   <div className="flex items-center gap-2 rounded-xl border border-dashed border-slate-200 px-4 py-3 text-sm text-slate-500">
                     <Store className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                     Retiro — sin envío a domicilio
+                  </div>
+                )}
+
+                {order.status === 'approved' && hasShippingAddress && (
+                  <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3">
+                    <p className="text-xs font-semibold text-slate-600 mb-2">
+                      Seguimiento · Blue Express
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={trackingInput}
+                        onChange={(e) => {
+                          setTrackingInput(e.target.value);
+                          setTrackingMsg(null);
+                        }}
+                        placeholder="N° de OS (ej. 1234567890)"
+                        className="flex-1 min-w-0 px-3 py-1.5 text-sm border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-400 bg-white text-slate-700 placeholder-slate-400"
+                      />
+                      <button
+                        onClick={sendTrackingEmail}
+                        disabled={sendingTracking || !trackingInput.trim()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-white hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shrink-0"
+                      >
+                        {sendingTracking ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Mail className="h-3.5 w-3.5" />
+                        )}
+                        Enviar email de seguimiento
+                      </button>
+                    </div>
+                    {trackingMsg ? (
+                      <p
+                        className={`mt-2 text-xs ${
+                          trackingMsg.type === 'ok' ? 'text-green-600 font-medium' : 'text-red-500'
+                        }`}
+                      >
+                        {trackingMsg.type === 'ok' ? '✓ ' : ''}
+                        {trackingMsg.text}
+                      </p>
+                    ) : order.tracking_sent_at ? (
+                      <p className="mt-2 text-xs text-slate-400">
+                        Último envío: {formatDate(order.tracking_sent_at)} ·{' '}
+                        <a
+                          href={`https://www.blue.cl/enviar/seguimiento?n_seguimiento=${encodeURIComponent(order.tracking_number ?? '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-blue-600 hover:underline"
+                        >
+                          Ver en Blue Express ↗
+                        </a>
+                      </p>
+                    ) : null}
                   </div>
                 )}
               </section>

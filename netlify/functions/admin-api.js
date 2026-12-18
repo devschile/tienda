@@ -8,6 +8,13 @@ const { neon } = require('@neondatabase/serverless');
 const crypto = require('crypto');
 const { UTApi } = require('uploadthing/server');
 const { normalizeCode } = require('./lib/promo');
+const { sendEmail } = require('./emails');
+const {
+  seguimientoEnvioHTML,
+  seguimientoEnvioSubject,
+  seguimientoEnvioText,
+  blueTrackingUrl,
+} = require('./emails/templates/seguimiento-envio');
 
 // ── JWT verify (inline) ────────────────────────────────────────────────────────
 function verifyJWT(token, secret) {
@@ -474,6 +481,54 @@ const handlers = {
         RETURNING id, status, notes, archived, updated_at
       `;
       return updated ? json(200, { data: updated }) : json(404, { error: 'Orden no encontrada' });
+    },
+
+    // POST /admin-api/orders/:id  { tracking_number } — guarda el N° de OS y envía
+    // el email de seguimiento (Blue Express) al cliente.
+    async POST({ id, body, sql }) {
+      if (!id) return json(400, { error: 'ID requerido' });
+
+      const trackingNumber = String(body.tracking_number ?? '').trim();
+      if (!/^[A-Za-z0-9-]{4,30}$/.test(trackingNumber)) {
+        return json(400, { error: 'Ingresa un N° de OS válido (sin espacios)' });
+      }
+
+      const [order] = await sql`SELECT * FROM orders WHERE id = ${id}`;
+      if (!order) return json(404, { error: 'Orden no encontrada' });
+      if (order.status !== 'approved') {
+        return json(400, { error: 'Solo se puede enviar seguimiento de órdenes aprobadas' });
+      }
+
+      // Guardamos el N° de OS antes de enviar: si falla el email, queda para reintentar.
+      await sql`UPDATE orders SET tracking_number = ${trackingNumber} WHERE id = ${id}`;
+
+      const emailData = {
+        customerName: order.customer_name,
+        orderId: order.id,
+        trackingNumber,
+        carrier: 'Blue Express',
+        trackingUrl: blueTrackingUrl(trackingNumber),
+      };
+
+      const result = await sendEmail({
+        to: order.customer_email,
+        subject: seguimientoEnvioSubject(emailData),
+        html: seguimientoEnvioHTML(emailData),
+        text: seguimientoEnvioText(emailData),
+      });
+
+      if (result?.error) {
+        return json(502, { error: `No se pudo enviar el email: ${result.error}` });
+      }
+      if (result?.skipped) {
+        return json(503, { error: 'Email no configurado: faltan credenciales del proveedor' });
+      }
+
+      const [updated] = await sql`
+        UPDATE orders SET tracking_sent_at = now() WHERE id = ${id}
+        RETURNING id, tracking_number, tracking_sent_at, updated_at
+      `;
+      return json(200, { data: { ...updated, tracking_url: emailData.trackingUrl } });
     },
   },
 
